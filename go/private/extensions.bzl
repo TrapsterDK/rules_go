@@ -69,6 +69,24 @@ _download_tag = tag_class(
     },
 )
 
+_sdk_index_tag = tag_class(
+    doc = """Declare the archive file names and SHA-256 digests of a Go SDK version.
+
+Every `download` and `from_file` tag of any module that requests this version without `sdks`, including
+the default SDK of rules_go, uses these archives instead of fetching the version list from go.dev. List
+every platform you build on. Only honored in the root module.""",
+    attrs = {
+        "version": attr.string(
+            mandatory = True,
+            doc = "The Go version, such as `1.23.5`.",
+        ),
+        "sdks": attr.string_list_dict(
+            mandatory = True,
+            doc = "Maps a platform such as `linux_amd64` to its archive file name and SHA-256 digest, in the format of `go_sdk.download.sdks`.",
+        ),
+    },
+)
+
 _host_tag = tag_class(
     attrs = {
         "name": attr.string(),
@@ -212,8 +230,12 @@ def _go_sdk_impl(ctx):
     all_sdks_by_version = {}
     used_sdks_by_version = {}
     facts = getattr(ctx, "facts", {})
+    sdk_index = sdk_index_from_tags([tag for module in ctx.modules if module.is_root for tag in module.tags.sdk_index])
 
     def get_sdks_by_version_cached(version):
+        if version in sdk_index:
+            return sdk_index[version]
+
         # Avoid a download without a known digest in the SDK repo rule by fetching the SDKs filename
         # and digest here. When using a version of Bazel that supports module extension facts, this
         # info will be persisted in the lockfile, allowing for truly airgapped builds with an
@@ -436,6 +458,18 @@ def _go_sdk_impl(ctx):
         kwargs["facts"] = used_sdks_by_version
     return ctx.extension_metadata(**kwargs)
 
+def sdk_index_from_tags(sdk_index_tags):
+    """Returns the SDKs of each version declared by go_sdk.sdk_index tags."""
+    sdk_index = {}
+    for tag in sdk_index_tags:
+        if tag.version in sdk_index:
+            fail("go_sdk.sdk_index: version {} is declared more than once".format(tag.version), tag)
+        for platform, archive in tag.sdks.items():
+            if len(archive) != 2:
+                fail("go_sdk.sdk_index: sdks[\"{}\"] must be [filename, sha256], got {}".format(platform, archive), tag)
+        sdk_index[tag.version] = tag.sdks
+    return sdk_index
+
 def _check_nogo_scope(scope, nogo_tag):
     # Validate that the scope references a valid, visible repository.
     # buildifier: disable=no-effect
@@ -507,6 +541,7 @@ go_sdk = module_extension(
         "nogo": _nogo_tag,
         "wrap": _wrap_tag,
         "from_file": _from_file_tag,
+        "sdk_index": _sdk_index_tag,
     },
     # The choice of a host-compatible SDK is expressed in repository rule attribute values and
     # depends on host OS and architecture.

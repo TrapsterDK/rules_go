@@ -786,3 +786,46 @@ func repoDir(t *testing.T, repo string) string {
 	}
 	return filepath.Join(strings.TrimSpace(string(outputBase)), "external", canonical)
 }
+
+// go_sdk.sdk_index supplies the archives of a version, so the SDK resolves
+// without the version list on go.dev and without the facts in the lockfile.
+func TestSDKIndex(t *testing.T) {
+	withModuleSDK(t, `go_sdk.sdk_index(
+    version = "1.23.5",
+    sdks = {
+        "darwin_amd64": ["go1.23.5.darwin-amd64.tar.gz", "d8b310b0b6bd6a630307579165cfac8a37571483c7d6804a10dd73bbefb0827f"],
+        "darwin_arm64": ["go1.23.5.darwin-arm64.tar.gz", "047bfce4fbd0da6426bd30cd19716b35a466b1c15a45525ce65b9824acb33285"],
+        "linux_amd64": ["go1.23.5.linux-amd64.tar.gz", "cbcad4a6482107c7c7926df1608106c189417163428200ce357695cc7e01d091"],
+        "linux_arm64": ["go1.23.5.linux-arm64.tar.gz", "47c84d332123883653b70da2db7dd57d2a865921ba4724efcdf56b5da7021db0"],
+        "windows_amd64": ["go1.23.5.windows-amd64.zip", "96d74945d7daeeb98a7978d0cf099321d7eb821b45f5c510373d545162d39c20"],
+        "windows_arm64": ["go1.23.5.windows-arm64.zip", "4f20c2d8a5a387c227e3ef48c5506b22906139d8afd8d66a78ef3de8dda1d1c3"],
+    },
+)
+go_sdk.download(
+    name = "go_sdk",
+    version = "1.23.5",
+)
+`)
+	downloaderConfig, err := filepath.Abs("block_go_dev.cfg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(downloaderConfig, []byte("block go.dev\nblock golang.google.cn\n"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(downloaderConfig); err != nil {
+			t.Errorf("error removing %s: %v", downloaderConfig, err)
+		}
+	})
+
+	if err := bazel_testing.RunBazel(
+		"test",
+		"--lockfile_mode=off",
+		"--downloader_config="+downloaderConfig,
+		"//:version_test",
+		"--test_arg=-version=go1.23.5",
+	); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -64,6 +64,25 @@ You can register multiple Go SDKs and select which one to use on a per-target ba
 As long as you specify the `version` of an SDK, it will be downloaded lazily, that is, only when it is actually needed during a particular build.
 The usual rules of [toolchain resolution](https://bazel.build/extending/toolchains#toolchain-resolution) apply, with SDKs registered in the root module taking precedence over those registered in dependencies.
 
+### Resolving SDKs without go.dev
+
+A `download` or `from_file` tag that sets a `version` but no `sdks` looks up the archive names and digests of that version in the version list at `https://go.dev/dl/?mode=json&include=all`.
+The result is stored in `MODULE.bazel.lock`, so the lookup is skipped while the lockfile is up to date.
+To resolve SDKs without the version list, for example in an air-gapped build or with a fresh lockfile, declare the archives of each version with `go_sdk.sdk_index` in the root module:
+
+```starlark
+go_sdk.sdk_index(
+    version = "1.23.5",
+    sdks = {
+        "darwin_arm64": ["go1.23.5.darwin-arm64.tar.gz", "047bfce4fbd0da6426bd30cd19716b35a466b1c15a45525ce65b9824acb33285"],
+        "linux_amd64": ["go1.23.5.linux-amd64.tar.gz", "cbcad4a6482107c7c7926df1608106c189417163428200ce357695cc7e01d091"],
+    },
+)
+```
+
+This also covers versions requested by dependencies and the default SDK of rules_go.
+List every platform you build on. The archives themselves are still downloaded from `urls`.
+
 ### Using a Go SDK
 
 By default, Go SDK repositories are created with mangled names and are not expected to be referenced directly.
