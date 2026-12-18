@@ -85,6 +85,7 @@ CPP_TOOLCHAIN_TYPE = Label("@bazel_tools//tools/cpp:toolchain_type")
 CGO_ATTRS = {
     "_xcode_config": attr.label(default = configuration_field(fragment = "apple", name = "xcode_config_label")),
     "_pure_flag": attr.label(default = "//go/config:pure"),
+    "_pure_attr": attr.label(default = "//go/private/rules:pure_attr"),
     "_pure_constraint": attr.label(default = "//go/toolchain:cgo_off"),
 }
 CGO_TOOLCHAINS = [
@@ -878,10 +879,21 @@ go_context_data = rule(
     toolchains = [GO_TOOLCHAIN],
 )
 
+def _pure(pure_flag, pure_attr):
+    """Returns whether pure mode is on.
+
+    The pure attribute of the go_binary or go_test the target is built for
+    wins over the command line.
+    """
+    value = pure_attr[BuildSettingInfo].value
+    if value != "auto":
+        return value == "on"
+    return pure_flag[BuildSettingInfo].value
+
 def cgo_context_data_impl(ctx):
     pure_constraint = ctx.attr._pure_constraint[platform_common.ConstraintValueInfo]
     if (ctx.target_platform_has_constraint(pure_constraint) or
-        ctx.attr._pure_flag[BuildSettingInfo].value):
+        _pure(ctx.attr._pure_flag, ctx.attr._pure_attr)):
         return None
 
     # TODO(jayconrod): find a way to get a list of files that comprise the
@@ -1132,7 +1144,7 @@ def _go_config_impl(ctx):
         static = ctx.attr.static[BuildSettingInfo].value,
         race = race,
         msan = msan,
-        pure = ctx.attr.pure[BuildSettingInfo].value,
+        pure = _pure(ctx.attr.pure, ctx.attr.pure_attr),
         strip = ctx.attr.strip,
         debug = ctx.attr.debug[BuildSettingInfo].value,
         linkmode = linkmode,
@@ -1166,6 +1178,10 @@ go_config = rule(
             providers = [BuildSettingInfo],
         ),
         "pure": attr.label(
+            mandatory = True,
+            providers = [BuildSettingInfo],
+        ),
+        "pure_attr": attr.label(
             mandatory = True,
             providers = [BuildSettingInfo],
         ),

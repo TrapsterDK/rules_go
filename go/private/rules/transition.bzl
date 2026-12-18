@@ -37,11 +37,19 @@ load(
 TRANSITIONED_GO_SETTING_KEYS = [
     "//go/config:msan",
     "//go/config:race",
-    "//go/config:pure",
     "//go/config:linkmode",
     "//go/config:tags",
     "//go/config:pgoprofile",
 ]
+
+# The pure attribute of the go_binary or go_test that a target is built for.
+# go_transition records it here instead of in //go/config:pure, which is
+# universally scoped and thus reaches the exec configuration: every exec
+# dependency of a rule with the attribute, such as the Go SDK, a test runner or
+# the tools of an aspect, would be configured once more per attribute value.
+# This setting is scoped to the target configuration, so the exec
+# configuration only sees the value set on the command line.
+_PURE_ATTR_KEY = "//go/private/rules:pure_attr"
 
 def _deduped_and_sorted(strs):
     return sorted({s: None for s in strs}.keys())
@@ -75,6 +83,13 @@ def _setting_before_go_transition(settings, key):
             return json.decode(original_value)
     return settings[key]
 
+def _effective_pure(settings):
+    """Returns "on" or "off" as go_context resolves pure mode in settings."""
+    pure_attr = settings[_PURE_ATTR_KEY]
+    if pure_attr != "auto":
+        return pure_attr
+    return "on" if settings["//go/config:pure"] else "off"
+
 def _go_transition_impl(settings, attr):
     # NOTE: Keep the list of rules_go settings set by this transition in sync
     # with POTENTIALLY_TRANSITIONED_SETTINGS.
@@ -92,25 +107,28 @@ def _go_transition_impl(settings, attr):
     # go_context rather than propagated to all dependencies as a setting.
     race = _set_ternary(settings, attr, "race")
     msan = _set_ternary(settings, attr, "msan")
-    pure = _set_ternary(settings, attr, "pure")
+    pure = getattr(attr, "pure", "auto")
+    _check_ternary("pure", pure)
     if race == "on":
         if pure == "on":
             fail('race = "on" cannot be set when pure = "on" is set. race requires cgo.')
         pure = "off"
-        settings["//go/config:pure"] = False
     if msan == "on":
         if pure == "on":
             fail('msan = "on" cannot be set when msan = "on" is set. msan requires cgo.')
         pure = "off"
-        settings["//go/config:pure"] = False
     if pure == "on":
         settings["//go/config:race"] = False
         settings["//go/config:msan"] = False
+
+    # Recording a value that is already in effect would only fork the
+    # configuration, e.g. for every race = "on" test.
+    if pure != "auto" and _effective_pure(settings) != pure:
+        settings[_PURE_ATTR_KEY] = pure
     cgo = pure == "off"
 
     goos = getattr(attr, "goos", "auto")
     goarch = getattr(attr, "goarch", "auto")
-    _check_ternary("pure", pure)
     if goos != "auto" or goarch != "auto":
         if goos == "auto":
             fail("goos must be set if goarch is set")
@@ -173,9 +191,13 @@ go_transition = transition(
     implementation = _go_transition_impl,
     inputs = [
         "//command_line_option:platforms",
+        _PURE_ATTR_KEY,
+        "//go/config:pure",
     ] + TRANSITIONED_GO_SETTING_KEYS + _SETTING_KEY_TO_ORIGINAL_SETTING_KEY.values(),
     outputs = [
         "//command_line_option:platforms",
+        _PURE_ATTR_KEY,
+        "//go/config:pure",
     ] + TRANSITIONED_GO_SETTING_KEYS + _SETTING_KEY_TO_ORIGINAL_SETTING_KEY.values(),
 )
 
@@ -189,6 +211,7 @@ _reset_transition_dict = dict({
     "//go/config:msan": False,
     "//go/config:race": False,
     "//go/config:pure": False,
+    _PURE_ATTR_KEY: "auto",
     "//go/config:debug": False,
     "//go/config:linkmode": "auto",
     "//go/config:tags": [],
@@ -201,6 +224,7 @@ _stdlib_keep_keys = sorted([
     "//go/config:msan",
     "//go/config:race",
     "//go/config:pure",
+    _PURE_ATTR_KEY,
     "//go/config:linkmode",
     "//go/config:tags",
     "//go/config:pgoprofile",
@@ -409,13 +433,14 @@ def _non_go_transition_impl(settings, _attr):
         #    replacement for go_binary), this transition could be applied again
         #    and cause incorrect Go setting values.
         new_settings[original_key] = ""
+    new_settings[_PURE_ATTR_KEY] = "auto"
 
     return new_settings
 
 non_go_transition = transition(
     implementation = _non_go_transition_impl,
     inputs = TRANSITIONED_GO_SETTING_KEYS + _SETTING_KEY_TO_ORIGINAL_SETTING_KEY.values(),
-    outputs = TRANSITIONED_GO_SETTING_KEYS + _SETTING_KEY_TO_ORIGINAL_SETTING_KEY.values(),
+    outputs = [_PURE_ATTR_KEY] + TRANSITIONED_GO_SETTING_KEYS + _SETTING_KEY_TO_ORIGINAL_SETTING_KEY.values(),
 )
 
 def _check_ternary(name, value):

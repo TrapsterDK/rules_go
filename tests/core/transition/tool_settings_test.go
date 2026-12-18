@@ -64,6 +64,13 @@ go_binary(
 )
 
 go_binary(
+    name = "pure_off_attr",
+    srcs = ["main.go"],
+    pure = "off",
+    deps = [":lib"],
+)
+
+go_binary(
     name = "gotags_attr",
     srcs = ["main.go"],
     gotags = ["not_a_stdlib_tag"],
@@ -175,6 +182,60 @@ func TestRuleAttributesDoNotReachTools(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRuleAttributesDoNotReachExecConfiguration verifies that the static and
+// pure attributes of an individual rule don't reach the exec configuration of
+// its dependencies either. Both settings are universally scoped so that a
+// value set on the command line reaches tools. A value set by go_transition
+// would then give every exec dependency of the rule, such as the Go SDK, a
+// test runner or the tools of an aspect, a configuration of its own, in which
+// everything they reach is analyzed again.
+func TestRuleAttributesDoNotReachExecConfiguration(t *testing.T) {
+	plain := execConfigs(t, "deps(//:plain)")
+	for _, setting := range []string{"static", "pure"} {
+		t.Run(setting, func(t *testing.T) {
+			for hash := range execConfigs(t, "deps(//:"+setting+"_attr)") {
+				if !plain[hash] {
+					t.Errorf("//:%s_attr has exec dependencies in a configuration that differs from the exec configuration in: %s",
+						setting, strings.Join(getGoOptions(t, execToolConfig(t), hash), ", "))
+				}
+			}
+		})
+	}
+}
+
+// TestPureAttributeMatchingCommandLineDoesNotForkConfiguration verifies that a
+// pure attribute that agrees with --@io_bazel_rules_go//go/config:pure leaves
+// the configuration unchanged, so the target shares it with its dependents.
+func TestPureAttributeMatchingCommandLineDoesNotForkConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		target string
+		flags  []string
+	}{
+		{"//:pure_off_attr", nil},
+		{"//:pure_attr", []string{"--@io_bazel_rules_go//go/config:pure"}},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			plain := configHashes(t, "config(//:plain, target)", tc.flags...)
+			got := configHashes(t, "config("+tc.target+", target)", tc.flags...)
+			if len(plain) != 1 || len(got) != 1 || plain[0] != got[0] {
+				t.Errorf("%s is built in %v, want the configuration of //:plain %v", tc.target, got, plain)
+			}
+		})
+	}
+}
+
+// execConfigs returns the exec configurations of the targets matched by query.
+func execConfigs(t *testing.T, query string) map[string]bool {
+	result := cqueryConfiguredTargets(t, query)
+	hashes := make(map[string]bool)
+	for _, ct := range result.targets {
+		if result.isTool[ct.hash] {
+			hashes[ct.hash] = true
+		}
+	}
+	return hashes
 }
 
 // TestToolsShareStdlib verifies that all Go binaries built for the exec

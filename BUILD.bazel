@@ -105,6 +105,7 @@ go_config(
     msan = "//go/config:msan",
     pgoprofile = "//go/config:pgoprofile",
     pure = "//go/config:pure",
+    pure_attr = "//go/private/rules:pure_attr",
     race = "//go/config:race",
     stamp = select({
         "//go/private:stamp": True,

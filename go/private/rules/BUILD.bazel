@@ -1,10 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "string_setting")
-load(
-    ":transition.bzl",
-    "TOOL_INHERITED_SETTING_KEYS",
-    "TRANSITIONED_GO_SETTING_KEYS",
-)
+load(":transition.bzl", "TRANSITIONED_GO_SETTING_KEYS")
 
 exports_files([
     "library.bzl",
@@ -15,13 +11,25 @@ exports_files([
     string_setting(
         name = "original_" + setting.split(":")[1],
         build_setting_default = "",
-        # Must have the same scope as the setting it records, or
-        # go_tool_transition can't tell a command-line value from an attribute.
-        scope = "universal" if setting in TOOL_INHERITED_SETTING_KEYS else None,
         visibility = ["//visibility:private"],
     )
     for setting in TRANSITIONED_GO_SETTING_KEYS
 ]
+
+# The pure attribute of the go_binary or go_test a target is built for, set by
+# go_transition. Unlike //go/config:pure it is not universally scoped, so it
+# doesn't reach the exec configuration.
+string_setting(
+    name = "pure_attr",
+    build_setting_default = "auto",
+    scope = "target",
+    values = [
+        "auto",
+        "on",
+        "off",
+    ],
+    visibility = ["//visibility:public"],
+)
 
 filegroup(
     name = "all_rules",
